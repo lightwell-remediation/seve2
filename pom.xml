@@ -13,7 +13,7 @@
 
     <groupId>com.lightwell</groupId>
     <artifactId>seve2</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>1.0.0.8fc604f-SNAPSHOT</version>
     <name>seve2</name>
     <description>Hello World REST endpoint with Spring Boot and Apache CXF OAuth2</description>
 
