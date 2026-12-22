@@ -1,0 +1,15 @@
+site_name: "seve2"
+site_description: Hello World REST endpoint with Spring Boot and Apache CXF OAuth2
+repo_url: "https://github.com/lightwell-remediation/seve2"
+edit_uri: edit/main/docs
+
+nav:
+  - Home: index.md
+
+plugins:
+  - techdocs-core
+
+markdown_extensions:
+  - admonition
+  - toc:
+      permalink: true

@@ -1,0 +1,32 @@
+name: 🏗️ Maven Build & Verification
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - pom.xml
+      - src/**
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - pom.xml
+      - src/**
+  workflow_dispatch:      
+
+jobs:
+  verify-maven:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v7
+
+      - name: Set up JDK and private Maven registry auth
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Run Maven verify
+        run: mvn -s settings.xml verify

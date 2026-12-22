@@ -1,0 +1,177 @@
+name: 📦 Generate SBOM
+
+on:
+  push:
+    paths:
+      - pom.xml
+
+permissions:
+  contents: write
+
+jobs:
+  sbom:
+    name: Generate sbom.json
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build the application jar
+        run: mvn -s settings.xml -DskipTests package
+
+      - name: Install the latest Syft release
+        run: |
+          set -euo pipefail
+          syft_version="$(curl -fsSL https://api.github.com/repos/anchore/syft/releases/latest | jq -r .tag_name)"
+          test -n "${syft_version}"
+          test "${syft_version}" != "null"
+          echo "Installing Syft ${syft_version} from the GitHub release"
+          curl -sSfL https://get.anchore.io/syft | sh -s -- -b "${RUNNER_TEMP}/syft" "${syft_version}"
+          echo "${RUNNER_TEMP}/syft" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/syft/syft" version
+
+      - name: Generate sbom.json
+        run: |
+          set -euo pipefail
+          version="$(mvn -B -q help:evaluate -Dexpression=project.version -DforceStdout)"
+          artifact_id="$(mvn -B -q help:evaluate -Dexpression=project.artifactId -DforceStdout)"
+          echo "Application ${artifact_id} version ${version}"
+          syft scan "file:./target/${artifact_id}-${version}.jar" \
+            -o cyclonedx-json@1.6 \
+            --source-name "${artifact_id}" \
+            --source-version "${version}" \
+            --scope deep-squashed \
+            --enrich java \
+            --select-catalogers "+java-archive-cataloger" \
+            | jq '.metadata.component.type = "application"' \
+            > sbom.json
+
+      - name: Commit sbom.json
+        run: |
+          set -euo pipefail
+          version="$(mvn -B -q help:evaluate -Dexpression=project.version -DforceStdout)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sbom.json
+          if git diff --cached --quiet; then
+            echo "sbom.json is unchanged"
+            exit 0
+          fi
+          git commit -m "chore: update SBOM for ${version}"
+          git push
+
+      - name: Get TPA access token
+        env:
+          KEYCLOAK_ROUTE: ${{ vars.KEYCLOAK_ROUTE }}
+          CLIENT_ID: ${{ vars.TPA_OIDC_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.TPA_OIDC_CLIENT_SECRET }}
+          REALM: ${{ vars.TPA_OIDC_REALM }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLIENT_SECRET}" ]]; then
+            echo "Error: TPA_OIDC_CLIENT_SECRET is not set"
+            exit 1
+          fi
+          echo "::add-mask::${CLIENT_SECRET}"
+
+          normalize_route() {
+            local url="$1"
+            url="${url%/}"
+            if [[ "$url" != http://* && "$url" != https://* ]]; then
+              url="https://${url}"
+            fi
+            printf '%s' "$url"
+          }
+
+          keycloak="$(normalize_route "${KEYCLOAK_ROUTE}")"
+          token_url="${keycloak}/realms/${REALM}/protocol/openid-connect/token"
+          echo "Token endpoint: ${token_url}"
+          echo "Requesting access token..."
+
+          response="$(curl -sSk "$token_url" \
+            --data-urlencode "grant_type=client_credentials" \
+            --data-urlencode "client_id=${CLIENT_ID}" \
+            --data-urlencode "client_secret=${CLIENT_SECRET}")" || {
+            echo "Error: token request failed"
+            exit 1
+          }
+
+          token="$(printf '%s' "$response" | python3 -c 'import sys,json; print(json.load(sys.stdin)["access_token"])' 2>/dev/null)" || {
+            echo "Error: failed to obtain access token"
+            echo "Response: ${response:0:300}"
+            exit 1
+          }
+          if [[ -z "$token" ]]; then
+            echo "Error: failed to obtain access token"
+            exit 1
+          fi
+
+          echo "::add-mask::${token}"
+          install -m 600 /dev/null "${RUNNER_TEMP}/tpa-token"
+          printf '%s' "$token" > "${RUNNER_TEMP}/tpa-token"
+          echo "Access token obtained."
+
+      - name: Upload sbom.json to Trusted Profile Analyzer
+        env:
+          TPA_ROUTE: ${{ vars.TPA_ROUTE }}
+          GIT_REMOTE: ${{ github.server_url }}/${{ github.repository }}
+          GIT_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          sbom_file="sbom.json"
+          if [[ ! -f "$sbom_file" ]]; then
+            echo "Error: file not found: ${sbom_file}"
+            exit 1
+          fi
+
+          normalize_route() {
+            local url="$1"
+            url="${url%/}"
+            if [[ "$url" != http://* && "$url" != https://* ]]; then
+              url="https://${url}"
+            fi
+            printf '%s' "$url"
+          }
+
+          tpa_url="$(normalize_route "${TPA_ROUTE}")"
+          token="$(cat "${RUNNER_TEMP}/tpa-token")"
+          echo "::add-mask::${token}"
+
+          artifact_id="$(mvn -B -q help:evaluate -Dexpression=project.artifactId -DforceStdout)"
+          git_remote_encoded="$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "${GIT_REMOTE}")"
+          labels="labels.stage=build"
+          labels="${labels}&labels.component=${artifact_id}"
+          labels="${labels}&labels.upstream-source-url=${git_remote_encoded}"
+          labels="${labels}&labels.upstream-source-ref=${GIT_COMMIT}"
+
+          echo "Using SBOM: ${sbom_file}"
+          echo "TPA endpoint: ${tpa_url}"
+          echo "Uploading ${sbom_file} to ${tpa_url}/api/v3/sbom ..."
+          echo "Labels: ${labels}"
+
+          http_code="$(curl -sk -X POST \
+            "${tpa_url}/api/v3/sbom?${labels}" \
+            -H "Authorization: Bearer ${token}" \
+            -H "Content-Type: application/json" \
+            --data-binary "@${sbom_file}" \
+            -o "${RUNNER_TEMP}/tpa-response.json" \
+            -w "%{http_code}")" || true
+
+          echo "HTTP response: ${http_code:-unknown}"
+
+          if [[ "$http_code" =~ ^2 ]]; then
+            echo "Upload successful."
+          elif [[ "$http_code" == "504" || -z "$http_code" || "$http_code" == "000" ]]; then
+            echo "Route timed out but upload likely completed — server continues processing."
+          else
+            echo "Upload failed (HTTP ${http_code})."
+            cat "${RUNNER_TEMP}/tpa-response.json" 2>/dev/null || true
+            exit 1
+          fi

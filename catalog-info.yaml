@@ -1,0 +1,31 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: "seve2"
+  description: Hello World REST endpoint with Spring Boot and Apache CXF OAuth2
+  annotations:
+    backstage.io/techdocs-ref: dir:.
+    github.com/project-slug: "lightwell-remediation/seve2"
+    backstage.io/source-location: "url:https://github.com/lightwell-remediation/seve2/tree/main/"
+    backstage.io/kubernetes-namespace: "lightwell-agents"
+    backstage.io/kubernetes-label-selector: "app.kubernetes.io/part-of=lightwell,lightwell.dev/application=lightwell-remediation-seve2"
+    tekton.dev/cicd: "true"
+  tags:
+    - java
+    - spring-boot
+    - apache-cxf
+  links:
+    - url: "https://github.com/lightwell-remediation/seve2"
+      title: GitHub Repository
+      icon: github
+    - url: "https://workspaces.openshift.com/#https://github.com/lightwell-remediation/seve2"
+      title: OpenShift Dev Spaces (VS Code)
+      icon: web
+    - url: "https://server-trusted-profile-analyzer.apps.cluster-jthxh.dyn.redhatworkshops.io"
+      title: Red Hat Trusted Profile Analyzer
+      icon: web
+spec:
+  type: service
+  lifecycle: experimental
+  owner: development
+  system: services
