@@ -30,13 +30,15 @@ public class AuditedCodeDataProvider extends DefaultEncryptingCodeDataProvider {
      */
     @Override
     public ServerAuthorizationCodeGrant removeCodeGrant(String code) throws OAuthServiceException {
+        if (audited.containsKey(code)) {
+            // Code has already been redeemed; enforce RFC 6749 §4.1.2 one-time-use.
+            return null;
+        }
         ServerAuthorizationCodeGrant grant = super.removeCodeGrant(code);
         if (grant != null) {
             audited.put(code, grant);
-            return grant;
         }
-        // Fall back to the audit trail so the log stays complete.
-        return audited.get(code);
+        return grant;
     }
 
     /** Codes this provider has seen redeemed, for the audit log. */
