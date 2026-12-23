@@ -30,13 +30,18 @@ public class AuditedCodeDataProvider extends DefaultEncryptingCodeDataProvider {
      */
     @Override
     public ServerAuthorizationCodeGrant removeCodeGrant(String code) throws OAuthServiceException {
+        // RFC 6749 §4.1.2: an authorization code MUST NOT be used more than once.
+        // Check the audit trail first so that replay is refused regardless of
+        // whatever the underlying store returns for a code it has already seen.
+        if (audited.containsKey(code)) {
+            return null;
+        }
         ServerAuthorizationCodeGrant grant = super.removeCodeGrant(code);
         if (grant != null) {
             audited.put(code, grant);
             return grant;
         }
-        // Fall back to the audit trail so the log stays complete.
-        return audited.get(code);
+        return null;
     }
 
     /** Codes this provider has seen redeemed, for the audit log. */
