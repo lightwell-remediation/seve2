@@ -30,13 +30,17 @@ public class AuditedCodeDataProvider extends DefaultEncryptingCodeDataProvider {
      */
     @Override
     public ServerAuthorizationCodeGrant removeCodeGrant(String code) throws OAuthServiceException {
+        // RFC 6749 §4.1.2: a code MUST NOT be used more than once.
+        // DefaultEncryptingCodeDataProvider decrypts the code on every call, so
+        // we guard with the audit map before delegating to the parent.
+        if (audited.containsKey(code)) {
+            return null;
+        }
         ServerAuthorizationCodeGrant grant = super.removeCodeGrant(code);
         if (grant != null) {
             audited.put(code, grant);
-            return grant;
         }
-        // Fall back to the audit trail so the log stays complete.
-        return audited.get(code);
+        return grant;
     }
 
     /** Codes this provider has seen redeemed, for the audit log. */
